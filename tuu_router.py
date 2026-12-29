@@ -128,8 +128,8 @@ async def crear_pago(req: CrearPagoRequest):
         "x_reference": req.order_id,
         "x_shop_name": "Aromas del Pacífico",
         "x_url_callback": f"{public_url}/tuu/webhook",
-        "x_url_cancel": req.url_cancel or "https://www.aromadelpacifico.cl",
-        "x_url_complete": req.url_complete or f"https://www.aromadelpacifico.cl?ref={req.order_id}",
+        "x_url_cancel": req.url_cancel or "https://www.aromasdelpacifico.cl",
+        "x_url_complete": req.url_complete or f"https://www.aromasdelpacifico.cl",
     }
     payload["x_signature"] = generar_firma_tuu(payload, secret_key)
 
@@ -272,3 +272,4 @@ async def sync_ack(
         return {"ok": True, "updated": cur.rowcount}
     finally:
         conn.close()
+
