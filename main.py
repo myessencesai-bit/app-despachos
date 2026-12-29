@@ -179,6 +179,81 @@ def servicios_activos(couriers_activos=None) -> list[dict]:
 OPCIONES = [(s["code"], s["nombre"]) for s in CATALOGO_SERVICIOS if s["courier"] == "blue_express"]
 TZ = ZoneInfo("America/Santiago")
 
+# Zonas de reparto local propio (Despacho ADP) en bolsa kraft con logo (sin costo_embalaje)
+ZONAS_DESPACHO_ADP = {
+    "sanantonio": {
+        "tarifa": 2000,
+        "nombre": "Despacho ADP — San Antonio (Lun / Mié / Vie)",
+        "code": "despacho_adp_san_antonio",
+    },
+    "santodomingo": {
+        "tarifa": 2500,
+        "nombre": "Despacho ADP — Santo Domingo (Mar / Vie)",
+        "code": "despacho_adp_santo_domingo",
+    },
+    "cartagena": {
+        "tarifa": 2500,
+        "nombre": "Despacho ADP — Cartagena (Mar / Vie)",
+        "code": "despacho_adp_cartagena",
+    },
+    "elquisco": {
+        "tarifa": 2990,
+        "nombre": "Despacho ADP — El Quisco (Solo Jueves)",
+        "code": "despacho_adp_el_quisco",
+    },
+    "eltabo": {
+        "tarifa": 2990,
+        "nombre": "Despacho ADP — El Tabo (Solo Jueves)",
+        "code": "despacho_adp_el_tabo",
+    },
+    "algarrobo": {
+        "tarifa": 2990,
+        "nombre": "Despacho ADP — Algarrobo (Solo Jueves)",
+        "code": "despacho_adp_algarrobo",
+    },
+}
+
+
+def buscar_zona_adp(dest: dict):
+    """Busca si el destino coincide con alguna comuna de ZONAS_DESPACHO_ADP.
+    Prioriza city, luego locality y como fallback address (solo si no hay city/locality)."""
+    if not dest:
+        return None
+    city_k = clave(dest.get("city") or "")
+    if city_k in ZONAS_DESPACHO_ADP:
+        return ZONAS_DESPACHO_ADP[city_k]
+    locality_k = clave(dest.get("locality") or "")
+    if locality_k in ZONAS_DESPACHO_ADP:
+        return ZONAS_DESPACHO_ADP[locality_k]
+    if not city_k and not locality_k:
+        address_k = clave(dest.get("address") or "")
+        if address_k:
+            for zona_k, zona in ZONAS_DESPACHO_ADP.items():
+                if zona_k in address_k:
+                    return zona
+    return None
+
+
+def armar_rate_adp(zona: dict) -> dict:
+    """Arma la tarifa plana de Despacho ADP (sin sumar costo_embalaje)."""
+    ahora = datetime.now(TZ)
+    fmt = "%Y-%m-%dT%H:%M:%S%z"
+    tarifa = int(zona["tarifa"])
+    return {
+        "name": zona["nombre"],
+        "code": zona["code"],
+        "price": tarifa,
+        "price_merchant": tarifa,
+        "currency": "CLP",
+        "type": "ship",
+        "min_delivery_date": (ahora + timedelta(days=1)).strftime(fmt),
+        "max_delivery_date": (ahora + timedelta(days=3)).strftime(fmt),
+        "phone_required": True,
+        "id_required": False,
+        "accepts_cod": False,
+        "reference": zona["code"],
+    }
+
 # Tallas de Blue Express y peso tarifario máximo (kg) de cada una.
 # XS: 0-0.5 | S: 0.5-3 | M: 3-6 | L: 6-16 | XL: 16-25. Sobre 25 kg un bulto no es despachable.
 TALLAS = [
@@ -687,6 +762,7 @@ async def calculate_shipping(request: Request):
         (srv["courier"], srv["servicio"]): (srv["tarifa_defecto"], srv["tarifa_defecto"])
         for srv in servicios
     }
+    dest = {}
     try:
         body = await request.json()
         dest = body.get("destination") or {}
@@ -747,7 +823,15 @@ async def calculate_shipping(request: Request):
     except Exception as e:
         print(f"Error calculando envío, se usan tarifas por defecto: {e!r}")
 
-    return {"rates": armar_rates(precios_srv, couriers_activos=activos)}
+    rates = armar_rates(precios_srv, couriers_activos=activos)
+    zona_adp = buscar_zona_adp(dest)
+    if zona_adp:
+        rates.insert(0, armar_rate_adp(zona_adp))
+        print(
+            f"TARIFA despacho_adp: destino={dest.get('city') or dest.get('locality') or dest.get('address')!r} "
+            f"-> {zona_adp['code']!r}, tarifa_plana={zona_adp['tarifa']}"
+        )
+    return {"rates": rates}
 
 
 # ------------------------------------------------------------------- Webhooks

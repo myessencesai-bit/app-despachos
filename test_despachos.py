@@ -345,7 +345,7 @@ def test_7_endpoint_sync_options():
 
 def test_8_compatibilidad_rutas_y_webhooks():
     """Test 8: Todas las rutas críticas preservadas y cola de webhooks funcional."""
-    rutas_existentes = {r.path for r in main.app.routes}
+    rutas_existentes = {r.path for r in main.app.routes if hasattr(r, "path")}
     rutas_obligatorias = {
         "/",
         "/auth/callback",
@@ -400,6 +400,62 @@ def test_8_compatibilidad_rutas_y_webhooks():
             assert r_pend2.json()["total"] == 0
 
 
+def test_9_despacho_adp_zonas_locales():
+    """Test 9: Despacho ADP en San Antonio ($2.000), Algarrobo ($2.990) y ausente en Providencia."""
+    items = [{"quantity": 1, "grams": 450, "dimensions": {"width": 15, "height": 10, "depth": 8}}]
+
+    with env_couriers("blue_express"):
+        # 9A: San Antonio -> primera opción Despacho ADP $2.000 (sin embalaje) + Blue Express
+        r_sa = client.post(
+            "/carrier/calculate",
+            json={
+                "origin": {"province": "Valparaíso"},
+                "destination": {"province": "Valparaíso", "city": "San Antonio"},
+                "items": items,
+            },
+        )
+        assert r_sa.status_code == 200, r_sa.text
+        rates_sa = r_sa.json()["rates"]
+        assert len(rates_sa) == 3, f"Se esperaban 3 opciones, llegaron {len(rates_sa)}"
+        assert rates_sa[0]["code"] == "despacho_adp_san_antonio"
+        assert rates_sa[0]["name"] == "Despacho ADP — San Antonio (Lun / Mié / Vie)"
+        assert rates_sa[0]["price"] == 2000
+        assert rates_sa[0]["price_merchant"] == 2000
+        assert {x["code"] for x in rates_sa[1:]} == {"blue_express_standard", "blue_express_punto"}
+
+        # 9B: Algarrobo -> primera opción Despacho ADP $2.990 (sin embalaje) + Blue Express
+        r_alg = client.post(
+            "/carrier/calculate",
+            json={
+                "origin": {"province": "Valparaíso"},
+                "destination": {"province": "Valparaíso", "city": "Algarrobo"},
+                "items": items,
+            },
+        )
+        assert r_alg.status_code == 200, r_alg.text
+        rates_alg = r_alg.json()["rates"]
+        assert len(rates_alg) == 3, f"Se esperaban 3 opciones, llegaron {len(rates_alg)}"
+        assert rates_alg[0]["code"] == "despacho_adp_algarrobo"
+        assert rates_alg[0]["name"] == "Despacho ADP — Algarrobo (Solo Jueves)"
+        assert rates_alg[0]["price"] == 2990
+        assert rates_alg[0]["price_merchant"] == 2990
+        assert {x["code"] for x in rates_alg[1:]} == {"blue_express_standard", "blue_express_punto"}
+
+        # 9C: Providencia (RM) -> NO devuelve Despacho ADP, solo Blue Express
+        r_prov = client.post(
+            "/carrier/calculate",
+            json={
+                "origin": {"province": "Valparaíso"},
+                "destination": {"province": "Metropolitana de Santiago", "city": "Providencia"},
+                "items": items,
+            },
+        )
+        assert r_prov.status_code == 200, r_prov.text
+        rates_prov = r_prov.json()["rates"]
+        assert len(rates_prov) == 2, f"Se esperaban 2 opciones, llegaron {len(rates_prov)}"
+        assert {x["code"] for x in rates_prov} == {"blue_express_standard", "blue_express_punto"}
+
+
 def main_runner():
     tests = [
         ("1. Orden estándar 1 perfume a Metropolitana (Blue Express)", test_1_orden_estandar_1_perfume_metropolitana),
@@ -410,6 +466,7 @@ def main_runner():
         ("6. Compatibilidad tarifas.csv legacy sin columna courier", test_6_compatibilidad_tarifas_sin_columna_courier),
         ("7. Endpoint administrativo POST /carrier/sync-options", test_7_endpoint_sync_options),
         ("8. Preservación de rutas y flujo cola webhooks", test_8_compatibilidad_rutas_y_webhooks),
+        ("9. Despacho ADP (San Antonio, Algarrobo y exclusión Providencia)", test_9_despacho_adp_zonas_locales),
     ]
     print("=" * 72)
     print("SUITE DE PRUEBAS APP_DESPACHOS — ETAPA 2 (LOGÍSTICA Y CUBICAJE)")
