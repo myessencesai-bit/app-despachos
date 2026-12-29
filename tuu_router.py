@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger("tuu_router")
 
@@ -53,7 +53,7 @@ _init_sync_db()
 class CrearPagoRequest(BaseModel):
     order_id: str = Field(..., description="ID de la orden en Tiendanube")
     amount_clp: int = Field(..., gt=0, description="Monto total en CLP (entero)")
-    customer_email: EmailStr
+    customer_email: str = Field(..., min_length=5, max_length=160)
     customer_name: str = Field(..., min_length=2, max_length=120)
     return_url: str = Field(..., description="URL de retorno al finalizar en TUU")
     cancel_url: Optional[str] = Field(None, description="URL si el cliente cancela")
@@ -223,3 +223,4 @@ async def confirmar_sync_erp(payload: SyncAckRequest):
         )
         conn.commit()
     return {"updated": cur.rowcount}
+
