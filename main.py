@@ -902,3 +902,9 @@ async def endpoint_registrar_webhooks(request: Request):
     async with httpx.AsyncClient(timeout=15) as client:
         res = await _suscribir_webhooks_tn(client, store_id, access_token)
     return {"ok": True, "webhook_url": f"{PUBLIC_URL}/webhooks/tiendanube", "resultados": res}
+
+
+# --- Integración TUU Pago Online ---
+from tuu_router import router as tuu_router
+app.include_router(tuu_router)
+
