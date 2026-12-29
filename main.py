@@ -191,34 +191,19 @@ OPCIONES_EXTRA_CARRIER = [
 
 ZONAS_DESPACHO_ADP = {
     "sanantonio": {
-        "tarifa": 2000,
-        "nombre": "Despacho ADP — San Antonio (Lun / Mié / Vie)",
+        "tarifa": 2590,
+        "nombre": "Despacho ADP — San Antonio / Llolleo (Mar / Sáb)",
         "code": "despacho_adp_san_antonio",
     },
+    "llolleo": {
+        "tarifa": 2590,
+        "nombre": "Despacho ADP — San Antonio / Llolleo (Mar / Sáb)",
+        "code": "despacho_adp_llolleo",
+    },
     "santodomingo": {
-        "tarifa": 2500,
-        "nombre": "Despacho ADP — Santo Domingo (Mar / Vie)",
+        "tarifa": 2990,
+        "nombre": "Despacho ADP — Santo Domingo (Miércoles)",
         "code": "despacho_adp_santo_domingo",
-    },
-    "cartagena": {
-        "tarifa": 2500,
-        "nombre": "Despacho ADP — Cartagena (Mar / Vie)",
-        "code": "despacho_adp_cartagena",
-    },
-    "elquisco": {
-        "tarifa": 2990,
-        "nombre": "Despacho ADP — El Quisco (Solo Jueves)",
-        "code": "despacho_adp_el_quisco",
-    },
-    "eltabo": {
-        "tarifa": 2990,
-        "nombre": "Despacho ADP — El Tabo (Solo Jueves)",
-        "code": "despacho_adp_el_tabo",
-    },
-    "algarrobo": {
-        "tarifa": 2990,
-        "nombre": "Despacho ADP — Algarrobo (Solo Jueves)",
-        "code": "despacho_adp_algarrobo",
     },
 }
 
