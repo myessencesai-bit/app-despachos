@@ -766,6 +766,11 @@ async def calculate_shipping(request: Request):
     try:
         body = await request.json()
         dest = body.get("destination") or {}
+        print(
+            f"DESTINO RAW: province={dest.get('province')!r} city={dest.get('city')!r} "
+            f"locality={dest.get('locality')!r} postal_code={dest.get('postal_code')!r} "
+            f"zipcode={dest.get('zipcode')!r} address={dest.get('address')!r}"
+        )
         origen = ORIGEN_REGION or (body.get("origin") or {}).get("province") or ""
         items = body.get("items") or []
 
