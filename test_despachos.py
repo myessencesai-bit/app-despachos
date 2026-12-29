@@ -331,15 +331,16 @@ def test_7_endpoint_sync_options():
     body = r_ok.json()
     assert body["ok"] is True
     assert body["carrier_id"] == 999
-    assert len(llamadas_post) == 2, f"Solo debía crear 2 opciones de Starken, creó: {llamadas_post}"
+    assert len(llamadas_post) == 3, f"Debía crear 2 opciones de Starken + despacho_adp, creó: {llamadas_post}"
     creados = {p[1]["code"] for p in llamadas_post}
-    assert creados == {"starken_domicilio", "starken_agencia"}
+    assert creados == {"starken_domicilio", "starken_agencia", "despacho_adp"}
     estados = {o["code"]: o["status"] for o in body["opciones"]}
     assert estados == {
         "blue_express_standard": "existente",
         "blue_express_punto": "existente",
         "starken_domicilio": "creada",
         "starken_agencia": "creada",
+        "despacho_adp": "creada",
     }
 
 
@@ -417,7 +418,8 @@ def test_9_despacho_adp_zonas_locales():
         assert r_sa.status_code == 200, r_sa.text
         rates_sa = r_sa.json()["rates"]
         assert len(rates_sa) == 3, f"Se esperaban 3 opciones, llegaron {len(rates_sa)}"
-        assert rates_sa[0]["code"] == "despacho_adp_san_antonio"
+        assert rates_sa[0]["code"] == "despacho_adp"
+        assert rates_sa[0]["reference"] == "despacho_adp_san_antonio"
         assert rates_sa[0]["name"] == "Despacho ADP — San Antonio (Lun / Mié / Vie)"
         assert rates_sa[0]["price"] == 2000
         assert rates_sa[0]["price_merchant"] == 2000
@@ -435,7 +437,8 @@ def test_9_despacho_adp_zonas_locales():
         assert r_alg.status_code == 200, r_alg.text
         rates_alg = r_alg.json()["rates"]
         assert len(rates_alg) == 3, f"Se esperaban 3 opciones, llegaron {len(rates_alg)}"
-        assert rates_alg[0]["code"] == "despacho_adp_algarrobo"
+        assert rates_alg[0]["code"] == "despacho_adp"
+        assert rates_alg[0]["reference"] == "despacho_adp_algarrobo"
         assert rates_alg[0]["name"] == "Despacho ADP — Algarrobo (Solo Jueves)"
         assert rates_alg[0]["price"] == 2990
         assert rates_alg[0]["price_merchant"] == 2990

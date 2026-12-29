@@ -180,6 +180,15 @@ OPCIONES = [(s["code"], s["nombre"]) for s in CATALOGO_SERVICIOS if s["courier"]
 TZ = ZoneInfo("America/Santiago")
 
 # Zonas de reparto local propio (Despacho ADP) en bolsa kraft con logo (sin costo_embalaje)
+DESPACHO_ADP_CODE = "despacho_adp"
+OPCIONES_EXTRA_CARRIER = [
+    {
+        "courier": "adp",
+        "code": DESPACHO_ADP_CODE,
+        "nombre": "Despacho ADP (Local)",
+    }
+]
+
 ZONAS_DESPACHO_ADP = {
     "sanantonio": {
         "tarifa": 2000,
@@ -241,7 +250,7 @@ def armar_rate_adp(zona: dict) -> dict:
     tarifa = int(zona["tarifa"])
     return {
         "name": zona["nombre"],
-        "code": zona["code"],
+        "code": DESPACHO_ADP_CODE,
         "price": tarifa,
         "price_merchant": tarifa,
         "currency": "CLP",
@@ -595,7 +604,7 @@ async def _sincronizar_carrier_y_opciones(
     codigos_existentes = {o.get("code") for o in (opt_get.json() or [])}
     activos = obtener_couriers_activos(couriers_activos)
     resultados_opciones = []
-    for srv in servicios_activos(activos):
+    for srv in [*servicios_activos(activos), *OPCIONES_EXTRA_CARRIER]:
         code = srv["code"]
         nombre = srv["nombre"]
         if code in codigos_existentes:
