@@ -24,6 +24,9 @@ except ImportError:
 
 app = FastAPI(title="Aromas Envios - Carrier API", version="2.1")
 
+from webhooks_tiendanube import router as webhooks_tiendanube_router
+app.include_router(webhooks_tiendanube_router)
+
 # --- Configuración por variables de entorno (NO dejar secretos en el código) ---
 CLIENT_ID = os.getenv("TN_CLIENT_ID", "").strip()
 CLIENT_SECRET = os.getenv("TN_CLIENT_SECRET", "").strip()
@@ -228,11 +231,15 @@ def buscar_zona_adp(dest: dict):
     return None
 
 
-def armar_rate_adp(zona: dict) -> dict:
-    """Arma la tarifa plana de Despacho ADP (sin sumar costo_embalaje)."""
-    ahora = datetime.now(TZ)
+def armar_rate_adp(zona: dict, ahora: Optional[datetime] = None) -> dict:
+    """Arma la tarifa plana de Despacho ADP (sin sumar costo_embalaje) con corte 12:00 PM hora Chile."""
+    ref = ahora.astimezone(TZ) if ahora is not None else datetime.now(TZ)
     fmt = "%Y-%m-%dT%H:%M:%S%z"
     tarifa = int(zona["tarifa"])
+    dias_objetivo = (2,) if zona.get("code") == "despacho_adp_santo_domingo" else (1, 5)  # Mié vs Mar/Sáb
+    inicio = 0 if ref.hour < 12 else 1
+    dias_adelante = next((d for d in range(inicio, 8) if (ref + timedelta(days=d)).weekday() in dias_objetivo), 1)
+    fecha_entrega = (ref + timedelta(days=dias_adelante)).strftime(fmt)
     return {
         "name": zona["nombre"],
         "code": DESPACHO_ADP_CODE,
@@ -240,8 +247,8 @@ def armar_rate_adp(zona: dict) -> dict:
         "price_merchant": tarifa,
         "currency": "CLP",
         "type": "ship",
-        "min_delivery_date": (ahora + timedelta(days=1)).strftime(fmt),
-        "max_delivery_date": (ahora + timedelta(days=3)).strftime(fmt),
+        "min_delivery_date": fecha_entrega,
+        "max_delivery_date": fecha_entrega,
         "phone_required": True,
         "id_required": False,
         "accepts_cod": False,
@@ -845,21 +852,6 @@ async def _webhook(request: Request):
         print("Webhook con firma inválida")
         raise HTTPException(status_code=401, detail="firma inválida")
     return {"status": "ok"}
-
-
-@app.post("/webhooks/store-redact")
-async def store_redact(request: Request):
-    return await _webhook(request)
-
-
-@app.post("/webhooks/customers-redact")
-async def customers_redact(request: Request):
-    return await _webhook(request)
-
-
-@app.post("/webhooks/customers-data-request")
-async def customers_data_request(request: Request):
-    return await _webhook(request)
 
 
 # ------------------------------------------------- Cola Webhooks Órdenes -> ERP

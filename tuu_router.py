@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import hmac
 import os
 import sqlite3
@@ -34,6 +34,21 @@ def _get_conn() -> sqlite3.Connection:
             erp_synced INTEGER DEFAULT 0,
             raw_payload TEXT,
             source_ip TEXT,
+            created_at TEXT,
+            updated_at TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tuu_pagos_log (
+            tuu_tx_id TEXT PRIMARY KEY,
+            order_id TEXT NOT NULL,
+            monto_bruto REAL DEFAULT 0,
+            comision REAL DEFAULT 0,
+            monto_liquido REAL DEFAULT 0,
+            estado TEXT DEFAULT 'pending',
+            tiendanube_sync_status TEXT DEFAULT 'pending',
             created_at TEXT,
             updated_at TEXT
         )
@@ -129,7 +144,9 @@ async def crear_pago(req: CrearPagoRequest):
         "x_shop_name": "Aromas del Pacífico",
         "x_url_callback": f"{public_url}/tuu/webhook",
         "x_url_cancel": req.url_cancel or "https://www.aromasdelpacifico.cl",
-        "x_url_complete": req.url_complete or f"https://www.aromasdelpacifico.cl",
+        "x_url_complete": req.url_complete or "https://www.aromasdelpacifico.cl",
+        # Solo contado, débito y crédito normal (sin cuotas sin interés)
+        "x_max_installments": 1,
     }
     payload["x_signature"] = generar_firma_tuu(payload, secret_key)
 
@@ -154,6 +171,14 @@ async def crear_pago(req: CrearPagoRequest):
             VALUES (?, ?, ?, 'CLP', 'initiated', ?, ?, ?, ?)
             """,
             (req.order_id, account_id, req.amount, req.order_id, json.dumps(payload), now, now),
+        )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO tuu_pagos_log
+            (tuu_tx_id, order_id, monto_bruto, comision, monto_liquido, estado, tiendanube_sync_status, created_at, updated_at)
+            VALUES (?, ?, ?, 0, ?, 'pending', 'pending', ?, ?)
+            """,
+            (req.order_id, req.order_id, float(req.amount), float(req.amount), now, now),
         )
         conn.commit()
     finally:
@@ -183,13 +208,37 @@ async def tuu_webhook(request: Request):
         return JSONResponse(status_code=401, content={"ok": False, "error": "invalid_signature"})
 
     x_ref = datos.get("x_reference", "").strip()
+    tuu_tx_id = (datos.get("x_gateway_reference") or datos.get("tuu_tx_id") or x_ref).strip()
     x_result = datos.get("x_result", "").strip().lower()
     now = datetime.now(timezone.utc).isoformat()
     client_ip = request.client.host if request.client else ""
 
+    # Idempotencia: si tuu_tx_id ya figura paid/settled/completed en tuu_pagos_log, responder 200 sin duplicar
+    conn_chk = _get_conn()
+    try:
+        ex_log = conn_chk.execute(
+            "SELECT estado FROM tuu_pagos_log WHERE tuu_tx_id = ? LIMIT 1",
+            (tuu_tx_id,),
+        ).fetchone()
+        if ex_log and str(ex_log["estado"] or "").lower() in ("paid", "settled", "completed"):
+            return JSONResponse(status_code=200, content={"ok": True, "idempotente": True, "x_reference": x_ref, "tuu_tx_id": tuu_tx_id, "estado": ex_log["estado"]})
+    finally:
+        conn_chk.close()
+
+    # Anti-spoofing: re-consulta el estado real en TUU_BASE_URL si TUU_API_KEY + TUU_BASE_URL están configurados
+    if x_result in ("completed", "paid") and tuu_tx_id:
+        estado_verificado = await _verificar_estado_real_tuu(tuu_tx_id)
+        if estado_verificado is not None and estado_verificado not in ("completed", "paid", "settled", "approved"):
+            return JSONResponse(status_code=400, content={"ok": False, "error": f"estado_no_confirmado:{estado_verificado}"})
+
     tn_status = "not_applicable"
-    if x_result == "completed" and x_ref:
+    estado_log = "paid" if x_result in ("completed", "paid") else (x_result or "pending")
+    if x_result in ("completed", "paid") and x_ref:
         tn_status = await _marcar_orden_pagada_tiendanube(x_ref)
+
+    monto_bruto = float(datos.get("x_amount", 0) or 0)
+    comision = float(datos.get("x_fee") or datos.get("comision") or 0)
+    monto_liquido = float(datos.get("x_net_amount") or datos.get("monto_liquido") or max(0.0, monto_bruto - comision))
 
     conn = _get_conn()
     try:
@@ -213,7 +262,7 @@ async def tuu_webhook(request: Request):
             (
                 x_ref,
                 datos.get("x_account_id", ""),
-                float(datos.get("x_amount", 0) or 0),
+                monto_bruto,
                 datos.get("x_currency", "CLP"),
                 x_result,
                 datos.get("x_timestamp", now),
@@ -226,11 +275,94 @@ async def tuu_webhook(request: Request):
                 now,
             ),
         )
+        conn.execute(
+            """
+            INSERT INTO tuu_pagos_log (
+                tuu_tx_id, order_id, monto_bruto, comision, monto_liquido,
+                estado, tiendanube_sync_status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(tuu_tx_id) DO UPDATE SET
+                monto_bruto = excluded.monto_bruto,
+                comision = excluded.comision,
+                monto_liquido = excluded.monto_liquido,
+                estado = excluded.estado,
+                tiendanube_sync_status = excluded.tiendanube_sync_status,
+                updated_at = excluded.updated_at
+            """,
+            (tuu_tx_id, x_ref, monto_bruto, comision, monto_liquido, estado_log, tn_status, now, now),
+        )
         conn.commit()
     finally:
         conn.close()
 
     return JSONResponse(status_code=200, content={"ok": True, "x_reference": x_ref, "x_result": x_result})
+
+
+def _check_conciliacion_bearer(authorization: Optional[str]) -> None:
+    expected = os.getenv("ADP_CONCILIACION_TOKEN", "").strip()
+    if not expected or not authorization:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    if not hmac.compare_digest(parts[1].strip(), expected):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+
+
+async def _verificar_estado_real_tuu(tx_id: str) -> Optional[str]:
+    """Anti-spoofing: re-consulta el estado real en TUU si TUU_API_KEY + TUU_BASE_URL están configurados."""
+    api_key = os.getenv("TUU_API_KEY", "").strip()
+    base_url = os.getenv("TUU_BASE_URL", "").strip().rstrip("/")
+    if not api_key or not base_url or not tx_id:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"{base_url}/payments/{tx_id}",
+                headers={"Authorization": f"Bearer {api_key}", "X-API-Key": api_key, "Accept": "application/json"},
+            )
+        if resp.status_code == 200:
+            body = resp.json()
+            if isinstance(body, dict):
+                return str(body.get("status") or body.get("x_result") or "").strip().lower() or None
+    except Exception:
+        return None
+    return None
+
+
+@router.get("/conciliacion")
+async def conciliacion_tuu(
+    fecha_desde: Optional[str] = None,
+    fecha_hasta: Optional[str] = None,
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
+):
+    """Devuelve registros `paid` / `settled` de `tuu_pagos_log` para conciliación en AndCo. / TUU (id_cuenta=9)."""
+    _check_conciliacion_bearer(authorization)
+    conds = ["estado IN ('paid', 'settled', 'completed')"]
+    params: List[Any] = []
+    if fecha_desde:
+        conds.append("SUBSTR(COALESCE(updated_at, ''), 1, 10) >= ?")
+        params.append(fecha_desde.strip()[:10])
+    if fecha_hasta:
+        conds.append("SUBSTR(COALESCE(updated_at, ''), 1, 10) <= ?")
+        params.append(fecha_hasta.strip()[:10])
+
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            f"""
+            SELECT order_id, tuu_tx_id, monto_bruto, comision, monto_liquido,
+                   estado, tiendanube_sync_status, created_at, updated_at
+            FROM tuu_pagos_log
+            WHERE {' AND '.join(conds)}
+            ORDER BY updated_at DESC
+            LIMIT 500
+            """,
+            tuple(params),
+        ).fetchall()
+        return {"ok": True, "total": len(rows), "pagos": [dict(r) for r in rows]}
+    finally:
+        conn.close()
 
 
 @router.get("/sync-pendientes")
